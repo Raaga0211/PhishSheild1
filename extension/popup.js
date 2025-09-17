@@ -1,89 +1,51 @@
-document.addEventListener('DOMContentLoaded', () => {
-  const rescanButton = document.getElementById('rescan');
-  const resultDiv = document.getElementById('result');
-  
-  rescanButton.addEventListener('click', async () => {
-    try {
-      // Show loading state
-      rescanButton.disabled = true;
-      rescanButton.textContent = '🔍 Scanning...';
-      resultDiv.innerHTML = '<div style="color: #666;">Scanning page for phishing links...</div>';
-      
-      // Get active tab
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      
-      if (!tab) {
-        throw new Error('No active tab found');
-      }
-      
-      // Execute scan on the page
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: scanPageForPhishing
-      });
-      
-      const count = results[0]?.result || 0;
-      
-      // Show results
-      if (count === 0) {
-        resultDiv.innerHTML = '<div class="success">✅ No phishing links detected!</div>';
+// popup.js
+document.addEventListener("DOMContentLoaded", () => {
+  const scanBtn = document.getElementById("scan");
+  const resultsDiv = document.getElementById("results");
+
+  function renderResults(results) {
+    resultsDiv.innerHTML = "";
+    results.forEach(r => {
+      const p = document.createElement("div");
+      if (r.error || (r.data && r.data.error)) {
+        p.textContent = `${r.url} → ERROR: ${r.error || r.data.error}`;
+        p.style.color = "gray";
       } else {
-        resultDiv.innerHTML = `<div class="warning">⚠️ Found ${count} suspicious link${count > 1 ? 's' : ''}!</div>`;
+        const pred = (r.data && r.data.prediction) || "unknown";
+        const score = (r.data && r.data.score) ?? "";
+        p.textContent = `${r.url} → ${pred} ${score ? `(${score})` : ""}`;
+        p.className = pred === "phishing" ? "phish" : "safe";
       }
-      
-    } catch (error) {
-      console.error('Scan error:', error);
-      resultDiv.innerHTML = '<div class="error">❌ Scan failed. Check if ML server is running.</div>';
-    } finally {
-      // Reset button
-      rescanButton.disabled = false;
-      rescanButton.textContent = '🔍 Scan Current Page';
-    }
+      resultsDiv.appendChild(p);
+    });
+  }
+
+  scanBtn.addEventListener("click", () => {
+    resultsDiv.textContent = "Scanning...";
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (!tabs || !tabs[0]) {
+        resultsDiv.textContent = "No active tab";
+        return;
+      }
+      chrome.tabs.sendMessage(tabs[0].id, { action: "getLinks" }, (resp) => {
+        if (!resp || !resp.success) {
+          resultsDiv.textContent = "No links or content script unavailable. Check content script injection.";
+          return;
+        }
+        const links = resp.links || [];
+        if (links.length === 0) {
+          resultsDiv.textContent = "No http/https links found on page.";
+          return;
+        }
+        // send links to background to scan
+        chrome.runtime.sendMessage({ action: "scanLinks", links }, (res) => {
+          if (!res || !res.results) {
+            resultsDiv.textContent = "Scan failed: no response from background";
+            return;
+          }
+          renderResults(res.results);
+        });
+      });
+    });
   });
 });
-
-// This function will be injected into the page
-function scanPageForPhishing() {
-  return new Promise(async (resolve) => {
-    try {
-      // Check if scanAllLinks function exists (from content script)
-      if (typeof window.scanAllLinks === 'function') {
-        const count = await window.scanAllLinks();
-        resolve(count);
-      } else {
-        // Fallback: inline scan functionality
-        const links = Array.from(document.querySelectorAll('a[href]'));
-        let foundPhishing = 0;
-        
-        for (const a of links) {
-          const href = a.href;
-          if (!href || href.startsWith('javascript:') || href.startsWith('#')) continue;
-          
-          try {
-            const resp = await fetch('http://localhost:5000/predict_url', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: href })
-            });
-            
-            if (resp.ok) {
-              const result = await resp.json();
-              if (result.prediction === 'phishing') {
-                a.style.outline = '3px solid red';
-                a.title = 'PhishShield warning: suspected phishing link';
-                foundPhishing++;
-              }
-            }
-          } catch (e) {
-            console.error('API Error for URL:', href, e);
-          }
-        }
-        
-        resolve(foundPhishing);
-      }
-    } catch (error) {
-      console.error('Scan error:', error);
-      resolve(0);
-    }
-  });
-}

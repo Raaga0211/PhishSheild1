@@ -3,7 +3,17 @@
   "name": "PhishShield",
   "version": "1.0",
   "description": "Detect phishing in links and Gmail content (local ML API).",
-  "permissions": ["activeTab","scripting","storage"],
-  "host_permissions": ["http://localhost:5000/*"],
-  "action": { "default_popup": "popup.html" }
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1:5000/*", "http://localhost:5000/*", "<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": { "default_popup": "popup.html" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ]
 }
