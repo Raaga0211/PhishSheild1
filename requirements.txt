@@ -1,0 +1,7 @@
+flask
+validators
+tldextract
+pandas
+scikit-learn
+joblib
+flask-cors
